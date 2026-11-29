@@ -441,6 +441,16 @@
   }
   .extra-link svg { flex-shrink: 0; }
   .extra-link:hover, .extra-link:active { text-decoration: underline; }
+  .video-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .video-chip {
+    display: inline-flex; align-items: center; justify-content: center; min-height: 36px; min-width: 48px; box-sizing: border-box; padding: 6px 11px;
+    max-width: 100%; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 0.82rem;
+    font-weight: 600; text-decoration: none; cursor: pointer; -webkit-tap-highlight-color: rgba(0,0,0,0.1);
+  }
+  .video-chip:hover, .video-chip:active { text-decoration: underline; }
+  .multiline-editor { flex: 1 1 100%; display: flex; flex-direction: column; gap: 8px; }
+  .multiline-editor [hidden] { display: none !important; }
+  .multiline-toggle { align-self: flex-start; }
 
   .edit-form { flex: 1; display: flex; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
   .edit-form input { border: 1px solid var(--accent); background: var(--surface); border-radius: 7px; padding: 6px 9px; font-family: inherit; font-size: 16px; color: var(--ink); flex: 1; min-width: 100px; }
@@ -499,7 +509,7 @@
 
 <script>
 (function () {
-  var APP_VERSION = '1.38.0';
+  var APP_VERSION = '1.39.0';
   var SUPABASE_URL = 'https://dckojtvyxqsgvcfgufpf.supabase.co';
   var SUPABASE_ANON_KEY = 'sb_publishable_KELGR-EkKYZBF_knnwdNvg_vA966Yqr';
   var COVER_BUCKET = 'afbeeldingen';
@@ -1068,6 +1078,51 @@
   }
   function multilineFieldsWithContent(entry, item) {
     return (entry.extra_velden || []).filter(function (f) { return f.multiline && item.extra && item.extra[f.key]; });
+  }
+  // Splitst een meerregelig veld in links en gewone tekstregels. Een regel mag "Bron: URL" zijn (bv.
+  // "Nox: https://…"), dan is de bron de knoptekst; een kale URL valt terug op "Video N".
+  function parseMultiline(tekst) {
+    var links = [], plain = [];
+    (tekst || '').split('\n').map(function (l) { return l.trim(); }).filter(function (l) { return l; }).forEach(function (line) {
+      var labeled = line.match(/^([^:]{1,40}):\s*(https?:\/\/\S+)$/i);
+      var url = labeled ? labeled[2] : (/^https?:\/\/\S+$/i.test(line) ? line : null);
+      if (url) links.push({ url: url, label: labeled ? labeled[1].trim() : ('Video ' + (links.length + 1)) });
+      else plain.push(line);
+    });
+    return { links: links, plain: plain };
+  }
+  function buildVideoLink(link, className, suffix) {
+    var a = document.createElement('a'); a.className = className; a.href = link.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    if (className === 'extra-link') a.appendChild(videoSvg());
+    var span = document.createElement('span'); span.textContent = link.label + (suffix || '');
+    a.appendChild(span);
+    a.setAttribute('aria-label', link.label + ' bekijken');
+    return a;
+  }
+  // Meerregelig veld in het bewerkformulier: met links eerst een knop per link; de ruwe tekst pas na
+  // "Tekst bewerken". Wisselen gebeurt zonder opnieuw renderen, zodat andere invoer blijft staan.
+  function buildMultilineEditor(f, textarea) {
+    var wrap = document.createElement('div'); wrap.className = 'multiline-editor';
+    var label = document.createElement('span'); label.className = 'fg-label'; label.textContent = f.label;
+    var linksEl = document.createElement('div'); linksEl.className = 'extra-links';
+    var toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'btn-text multiline-toggle';
+    var editing = !parseMultiline(textarea.value).links.length;
+    function show() {
+      var parsed = parseMultiline(textarea.value);
+      if (!parsed.links.length) editing = true;
+      linksEl.innerHTML = '';
+      parsed.links.forEach(function (l) { linksEl.appendChild(buildVideoLink(l, 'extra-link', ' bekijken →')); });
+      parsed.plain.forEach(function (p) { var sp = document.createElement('span'); sp.textContent = p; linksEl.appendChild(sp); });
+      linksEl.hidden = editing; textarea.hidden = !editing;
+      toggle.hidden = !parsed.links.length;
+      toggle.textContent = editing ? 'Klaar met bewerken' : 'Tekst bewerken';
+    }
+    toggle.addEventListener('click', function () { editing = !editing; show(); if (editing) textarea.focus(); });
+    // De knop "Klaar met bewerken" verschijnt zodra er tijdens het typen een geldige link staat.
+    textarea.addEventListener('input', function () { toggle.hidden = !parseMultiline(textarea.value).links.length; });
+    wrap.appendChild(label); wrap.appendChild(linksEl); wrap.appendChild(textarea); wrap.appendChild(toggle);
+    show();
+    return wrap;
   }
 
   // ---------- Reeksen (genest datamodel) ----------
@@ -1802,7 +1857,10 @@
           inp.value = (item.extra && item.extra[f.key]) || '';
           return inp;
         });
-        extraInputs.forEach(function (inp) { form.appendChild(inp); });
+        extraInputs.forEach(function (inp, i) {
+          var f = entry.extra_velden[i];
+          form.appendChild(f.multiline ? buildMultilineEditor(f, inp) : inp);
+        });
         var reeksSelect = null;
         if (entry.genest) {
           reeksSelect = document.createElement('select');
@@ -2104,8 +2162,12 @@
           iconsEl.appendChild(soloMark);
         }
       }
-      var extraFieldsWithLinks = multilineFieldsWithContent(entry, item);
-      extraFieldsWithLinks.forEach(function (f) {
+      // Links staan als knoppen direct onder de titel; een uitklapicoon is alleen nog nodig voor gewone tekst.
+      var parsedFields = multilineFieldsWithContent(entry, item).map(function (f) { return { field: f, parsed: parseMultiline(item.extra[f.key]) }; });
+      var rowLinks = [];
+      parsedFields.forEach(function (p) { rowLinks = rowLinks.concat(p.parsed.links); });
+      var extraFieldsWithText = parsedFields.filter(function (p) { return p.parsed.plain.length; }).map(function (p) { return p.field; });
+      extraFieldsWithText.forEach(function (f) {
         var extraExpandKey = item.id + ':' + f.key;
         var extraExpanded = !!state.expandedExtra[extraExpandKey];
         var extraBtn = document.createElement('button');
@@ -2124,6 +2186,11 @@
       });
       iconsEl.appendChild(wishBtn);
       titleTd.appendChild(titleCellInner);
+      if (rowLinks.length) {
+        var chips = document.createElement('div'); chips.className = 'video-chips';
+        rowLinks.forEach(function (l) { chips.appendChild(buildVideoLink(l, 'video-chip')); });
+        titleTd.appendChild(chips);
+      }
       tr.appendChild(titleTd);
 
       vinkVelden.forEach(function (vk) {
@@ -2144,7 +2211,7 @@
         tr.appendChild(checkTd);
       });
 
-      var expandedExtraFields = extraFieldsWithLinks.filter(function (f) { return state.expandedExtra[item.id + ':' + f.key]; });
+      var expandedExtraFields = extraFieldsWithText.filter(function (f) { return state.expandedExtra[item.id + ':' + f.key]; });
       var uitlegMode = state.expandedUitleg[item.id];
       var uitlegText = uitlegMode === 'solo' ? item.solo_uitleg : (uitlegMode ? item.uitleg : null);
       var uitlegOpen = !!uitlegText;
@@ -2186,29 +2253,8 @@
       expandedExtraFields.forEach(function (f) {
         var exRow = document.createElement('tr'); exRow.className = 'tracklist-row';
         var exTd = document.createElement('td'); exTd.colSpan = colCount;
-        var exWrap = document.createElement('div'); exWrap.className = 'extra-links';
-        var linkIdx = 0;
-        // Een regel mag "Bron: URL" zijn (bv. "Nox: https://…", zelf zo ingevuld bij de
-        // video-backfill vanuit nox-spellenzolder.nl/despelletjesvrienden.nl/Rahdo, of handmatig
-        // door de gebruiker) — dan wordt de bronnaam getoond i.p.v. een kaal volgnummer, zodat in
-        // één oogopslag duidelijk is welke video van welke site komt. Een kale URL zonder label
-        // valt terug op "Video N".
-        (item.extra[f.key] || '').split('\n').map(function (l) { return l.trim(); }).filter(function (l) { return l; }).forEach(function (line) {
-          var labeled = line.match(/^([^:]{1,30}):\s*(https?:\/\/\S+)$/i);
-          var url = labeled ? labeled[2] : (/^https?:\/\//i.test(line) ? line : null);
-          if (url) {
-            linkIdx++;
-            var label = labeled ? labeled[1].trim() : ('Video ' + linkIdx);
-            var a = document.createElement('a'); a.className = 'extra-link'; a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
-            a.appendChild(videoSvg());
-            var labelSpan = document.createElement('span'); labelSpan.textContent = label + ' bekijken →';
-            a.appendChild(labelSpan);
-            exWrap.appendChild(a);
-          } else {
-            var span = document.createElement('span'); span.textContent = line;
-            exWrap.appendChild(span);
-          }
-        });
+        var exWrap = document.createElement('div'); exWrap.className = 'tracklist-text';
+        exWrap.textContent = parseMultiline(item.extra[f.key]).plain.join('\n');
         exTd.appendChild(exWrap);
         exRow.appendChild(exTd);
         frag.appendChild(exRow);
