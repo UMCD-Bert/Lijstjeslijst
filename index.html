@@ -449,7 +449,7 @@
   }
   .video-chip:hover, .video-chip:active { text-decoration: underline; }
   .multiline-editor { flex: 1 1 100%; display: flex; flex-direction: column; gap: 8px; }
-  .multiline-editor [hidden] { display: none !important; }
+  .multiline-editor[hidden], .multiline-editor [hidden] { display: none !important; }
   .multiline-toggle { align-self: flex-start; }
 
   .edit-form { flex: 1; display: flex; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
@@ -509,7 +509,7 @@
 
 <script>
 (function () {
-  var APP_VERSION = '1.39.0';
+  var APP_VERSION = '1.39.1';
   var SUPABASE_URL = 'https://dckojtvyxqsgvcfgufpf.supabase.co';
   var SUPABASE_ANON_KEY = 'sb_publishable_KELGR-EkKYZBF_knnwdNvg_vA966Yqr';
   var COVER_BUCKET = 'afbeeldingen';
@@ -1891,7 +1891,7 @@
           uitlegInput = document.createElement('textarea');
           uitlegInput.value = item.uitleg || ''; uitlegInput.placeholder = 'Spelregels in gewone taal (kopjes met "## ", opsommingen met "- ")';
           uitlegInput.className = 'field-row-textarea';
-          form.appendChild(uitlegInput);
+          uitlegInput.setAttribute('aria-label', 'Uitleg');
           var soloLabel = document.createElement('label');
           soloLabel.className = 'fg-label'; soloLabel.style.display = 'flex'; soloLabel.style.gap = '8px'; soloLabel.style.alignItems = 'center';
           soloCheck = document.createElement('input'); soloCheck.type = 'checkbox'; soloCheck.style.fontSize = '16px'; soloCheck.checked = !!item.solo;
@@ -1900,7 +1900,23 @@
           soloInput = document.createElement('textarea');
           soloInput.value = item.solo_uitleg || ''; soloInput.placeholder = 'Solo-uitleg (kopjes met "## ", opsommingen met "- ")';
           soloInput.className = 'field-row-textarea';
-          form.appendChild(soloInput);
+          soloInput.setAttribute('aria-label', 'Solo-uitleg');
+          // De ruwe tekst (met ## en -) staat achter een knop; lezen doe je opgemaakt via de iconen in de lijst.
+          // De tekstvakken blijven in het formulier, zodat Opslaan bestaande teksten nooit wist.
+          var rawWrap = document.createElement('div'); rawWrap.className = 'multiline-editor'; rawWrap.hidden = true;
+          [['Uitleg', uitlegInput], ['Solo-uitleg', soloInput]].forEach(function (paar) {
+            var kop = document.createElement('span'); kop.className = 'fg-label'; kop.textContent = paar[0];
+            rawWrap.appendChild(kop); rawWrap.appendChild(paar[1]);
+          });
+          var rawToggle = document.createElement('button');
+          rawToggle.type = 'button'; rawToggle.className = 'btn-secondary'; rawToggle.textContent = 'Uitleg bewerken';
+          rawToggle.setAttribute('aria-expanded', 'false');
+          rawToggle.addEventListener('click', function () {
+            rawWrap.hidden = !rawWrap.hidden;
+            rawToggle.textContent = rawWrap.hidden ? 'Uitleg bewerken' : 'Uitlegtekst verbergen';
+            rawToggle.setAttribute('aria-expanded', rawWrap.hidden ? 'false' : 'true');
+          });
+          form.appendChild(rawToggle); form.appendChild(rawWrap);
         }
         var editVinkjesFieldset = buildVinkjesFieldset(entry.vink_velden, item.vinkjes);
         if ((entry.vink_velden || []).length) form.appendChild(editVinkjesFieldset.wrap);
